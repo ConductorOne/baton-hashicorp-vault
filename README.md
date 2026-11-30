@@ -18,7 +18,7 @@ Check out their [documentation](https://developer.hashicorp.com/vault/install) f
 The connector supports two authentication methods — use one or the other, not both:
 
 - **Vault Token**: provide a `--vault-token` directly.
-- **AppRole**: provide both `--role-id` and `--secret-id`. The connector will exchange them for a token via the [AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle). If AppRole is mounted somewhere other than `approle`, set `--approle-mount-path`.
+- **AppRole**: provide both `--role-id` and `--secret-id`. The connector will exchange them for a token via the [AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle). If AppRole is mounted somewhere other than `approle`, set `--approle-mount-path`. It only changes the login path; AppRole roles are still synced from the default `approle` mount.
 
 **Namespaces (Vault Enterprise and HCP Vault):** set `--namespace` (for example `admin` or `admin/team1`) to log in and sync within that namespace. The connector sends it as `X-Vault-Namespace` on the AppRole login and on every request after it, so the AppRole mount, or the token, must belong to that namespace or one of its parents. Leave it empty for the root namespace and for Vault Community Edition. The connector syncs one namespace per instance.
 
