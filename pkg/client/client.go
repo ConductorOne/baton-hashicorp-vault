@@ -103,6 +103,10 @@ func (h *HCPClient) WithAppRoleMountPath(mountPath string) error {
 	return nil
 }
 
+func (h *HCPClient) usesDefaultAppRoleMount() bool {
+	return h.appRoleMountPath == "" || h.appRoleMountPath == DefaultAppRoleMount
+}
+
 // namespaceOpts returns the request options that select h.namespace.
 func (h *HCPClient) namespaceOpts() []uhttp.RequestOption {
 	if h.namespace == "" {
@@ -255,23 +259,27 @@ func New(ctx context.Context, hcpClient *HCPClient) (*HCPClient, error) {
 }
 
 func enableStores(ctx context.Context, hcpClient *HCPClient) error {
-	isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, ApproleAuthEndpoint)
-	if err != nil {
-		if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
-			err = hcpClient.EnableAuthMethod(ctx, ApproleAuthEndpoint, BodyEnableAuth{
-				Type: approleType,
-			})
-			if err != nil {
+	// A custom AppRole mount means AppRole already exists elsewhere; enabling
+	// the default "approle" mount would add an empty, unused one.
+	if hcpClient.usesDefaultAppRoleMount() {
+		isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, ApproleAuthEndpoint)
+		if err != nil {
+			if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
+				err = hcpClient.EnableAuthMethod(ctx, ApproleAuthEndpoint, BodyEnableAuth{
+					Type: approleType,
+				})
+				if err != nil {
+					return err
+				}
+			}
+
+			if !isAuthError {
 				return err
 			}
 		}
-
-		if !isAuthError {
-			return err
-		}
 	}
 
-	isAuthError, err = hcpClient.CheckAuthenticationMethod(ctx, UserAuthEndpoint)
+	isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, UserAuthEndpoint)
 	if err != nil {
 		if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
 			err = hcpClient.EnableAuthMethod(ctx, UserAuthEndpoint, BodyEnableAuth{

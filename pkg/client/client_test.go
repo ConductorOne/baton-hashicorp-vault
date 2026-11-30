@@ -220,3 +220,57 @@ func TestWithAppRoleMountPath_RejectsParentSegments(t *testing.T) {
 	}
 	require.NoError(t, client.NewClient().WithAppRoleMountPath("teams/c1..prod"))
 }
+
+// enableStores must not create the default "approle" mount when login uses a
+// custom one. Vault answers 400 on GET sys/auth/<path> when nothing is mounted.
+func TestEnableStores_SkipsDefaultAppRoleWithCustomMount(t *testing.T) {
+	tests := []struct {
+		name          string
+		mountPath     string
+		wantAppRoleOp bool
+	}{
+		{name: "default mount", mountPath: "", wantAppRoleOp: true},
+		{name: "explicit default mount", mountPath: "approle", wantAppRoleOp: true},
+		{name: "custom mount", mountPath: "c1-approle", wantAppRoleOp: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				mu   sync.Mutex
+				seen []string
+			)
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen = append(seen, r.Method+" "+r.URL.Path)
+				mu.Unlock()
+				if strings.HasSuffix(r.URL.Path, "/login") {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"auth":{"client_token":"t","lease_duration":3600}}`))
+					return
+				}
+				if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sys/") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"errors":["no mount"]}`))
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			newConfiguredClient(t, handler, func(c *client.HCPClient) {
+				c.WithAppRole("role", "secret")
+				require.NoError(t, c.WithAppRoleMountPath(tt.mountPath))
+			})
+
+			mu.Lock()
+			defer mu.Unlock()
+			touched := false
+			for _, s := range seen {
+				if strings.HasSuffix(s, " /v1/sys/auth/approle") {
+					touched = true
+				}
+			}
+			require.Equal(t, tt.wantAppRoleOp, touched, "requests: %v", seen)
+			require.Contains(t, seen, "GET /v1/sys/auth/userpass", "other stores must still be checked")
+		})
+	}
+}
