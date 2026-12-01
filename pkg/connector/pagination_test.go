@@ -48,6 +48,28 @@ func TestPageAfter(t *testing.T) {
 	page, next = pageAfter(nil, "", 2)
 	require.Empty(t, page)
 	require.Empty(t, next)
+
+	// Empty keys are dropped so they can't be mistaken for the "done" cursor.
+	keys = sortedUnique([]string{"", "b", "a", "b", ""})
+	require.Equal(t, []string{"a", "b"}, keys)
+	page, next = pageAfter(keys, "", 1)
+	require.Equal(t, []string{"a"}, page)
+	require.Equal(t, "a", next)
+}
+
+func TestListNullBody(t *testing.T) {
+	cli := newVaultTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/sys/policy", "/v1/identity/entity/id":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("null"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+
+	require.Empty(t, listAll(t, newPolicyBuilder(cli)))
+	require.Empty(t, listAll(t, newEntityBuilder(cli)))
 }
 
 func newVaultTestClient(t *testing.T, handler http.Handler) *client.HCPClient {

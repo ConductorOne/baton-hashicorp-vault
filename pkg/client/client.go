@@ -451,6 +451,11 @@ func (h *HCPClient) GetPolicies(ctx context.Context) (*PolicyAPIData, error) {
 		return nil, err
 	}
 
+	// A JSON null body decodes to a nil pointer.
+	if res == nil {
+		return &PolicyAPIData{}, nil
+	}
+
 	return res, nil
 }
 
@@ -713,6 +718,11 @@ func (h *HCPClient) ListAllEntities(ctx context.Context) (*entityAPIData, string
 			return &entityAPIData{}, "", nil
 		}
 		return nil, "", err
+	}
+
+	// A JSON null body decodes to a nil pointer.
+	if res == nil {
+		return &entityAPIData{}, "", nil
 	}
 
 	return res, "", nil

@@ -282,9 +282,11 @@ func pageAfter(keys []string, after string, size int) ([]string, string) {
 	return page, page[len(page)-1]
 }
 
-// sortedUnique returns a sorted copy of keys with duplicates removed.
+// sortedUnique returns a sorted copy of keys with duplicates and empty keys
+// removed. An empty key would collide with pageAfter's "" cursor, which means
+// both "first page" and "no more pages".
 func sortedUnique(keys []string) []string {
-	out := slices.Clone(keys)
+	out := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == "" })
 	slices.Sort(out)
 	return slices.Compact(out)
 }
