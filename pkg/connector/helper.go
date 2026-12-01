@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/conductorone/baton-hashicorp-vault/pkg/client"
@@ -227,4 +229,62 @@ func entityResource(_ context.Context, entity *client.APIResource) (*v2.Resource
 func removeTrailingSlash(strPath string) string {
 	regex := regexp.MustCompile(`/`)
 	return regex.ReplaceAllString(strPath, "")
+}
+
+// listPageSize caps how many resources a single List call returns for
+// resource types whose Vault LIST endpoint has no server-side pagination.
+// Returning everything in one page can exceed the 4 MB gRPC message limit
+// between the sync runner and the connector on large Vault instances.
+const listPageSize = 1000
+
+// getCursorToken returns the pagination bag for resourceType and the opaque
+// cursor stored in its current page state ("" on the first page).
+func getCursorToken(pToken *pagination.Token, resourceType *v2.ResourceType) (*pagination.Bag, string, error) {
+	bag := &pagination.Bag{}
+	if err := bag.Unmarshal(pToken.Token); err != nil {
+		return nil, "", fmt.Errorf("baton-hashicorp-vault: failed to unmarshal pagination token: %w", err)
+	}
+
+	if bag.Current() == nil {
+		bag.Push(pagination.PageState{
+			ResourceTypeID: resourceType.Id,
+		})
+	}
+
+	return bag, bag.Current().Token, nil
+}
+
+// pageSize returns the requested page size, bounded by listPageSize.
+func pageSize(pToken *pagination.Token) int {
+	if pToken != nil && pToken.Size > 0 && pToken.Size < listPageSize {
+		return pToken.Size
+	}
+	return listPageSize
+}
+
+// pageAfter returns up to size keys that sort strictly after the cursor,
+// and the cursor for the next page ("" when this is the last page).
+// keys must be sorted and free of duplicates. Keying the cursor on the last
+// returned value, rather than a numeric offset, keeps a key from being
+// skipped or returned twice when items are added or removed between pages.
+func pageAfter(keys []string, after string, size int) ([]string, string) {
+	start := 0
+	if after != "" {
+		start = sort.Search(len(keys), func(i int) bool { return keys[i] > after })
+	}
+
+	end := min(start+size, len(keys))
+	page := keys[start:end]
+	if end >= len(keys) || len(page) == 0 {
+		return page, ""
+	}
+
+	return page, page[len(page)-1]
+}
+
+// sortedUnique returns a sorted copy of keys with duplicates removed.
+func sortedUnique(keys []string) []string {
+	out := slices.Clone(keys)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
