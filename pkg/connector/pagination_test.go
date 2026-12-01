@@ -68,8 +68,13 @@ func TestListNullBody(t *testing.T) {
 		}
 	}))
 
-	require.Empty(t, listAll(t, newPolicyBuilder(cli)))
-	require.Empty(t, listAll(t, newEntityBuilder(cli)))
+	// A null body must fail the sync, not report zero resources: C1 would
+	// read an empty list as every policy or entity being deleted.
+	for _, l := range []lister{newPolicyBuilder(cli), newEntityBuilder(cli)} {
+		rv, _, err := l.List(context.Background(), nil, rsTypes.SyncOpAttrs{})
+		require.ErrorContains(t, err, "empty response body")
+		require.Empty(t, rv)
+	}
 }
 
 func newVaultTestClient(t *testing.T, handler http.Handler) *client.HCPClient {

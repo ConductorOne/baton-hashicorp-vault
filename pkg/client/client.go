@@ -451,9 +451,10 @@ func (h *HCPClient) GetPolicies(ctx context.Context) (*PolicyAPIData, error) {
 		return nil, err
 	}
 
-	// A JSON null body decodes to a nil pointer.
+	// A JSON null body decodes to a nil pointer. Fail rather than report zero
+	// policies, which C1 would read as every policy being deleted.
 	if res == nil {
-		return &PolicyAPIData{}, nil
+		return nil, fmt.Errorf("baton-hashicorp-vault: empty response body from %s", policiesEndpoint)
 	}
 
 	return res, nil
@@ -720,9 +721,10 @@ func (h *HCPClient) ListAllEntities(ctx context.Context) (*entityAPIData, string
 		return nil, "", err
 	}
 
-	// A JSON null body decodes to a nil pointer.
+	// A JSON null body decodes to a nil pointer. Fail rather than report zero
+	// entities, which C1 would read as every entity being deleted.
 	if res == nil {
-		return &entityAPIData{}, "", nil
+		return nil, "", fmt.Errorf("baton-hashicorp-vault: empty response body from %s", EntityEndpoint)
 	}
 
 	return res, "", nil
