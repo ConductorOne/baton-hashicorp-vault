@@ -693,6 +693,12 @@ func (h *HCPClient) ListAllGroups(ctx context.Context) (*groupsAPIData, string, 
 		return nil, "", err
 	}
 
+	// A JSON null body decodes to a nil pointer. Fail rather than report zero
+	// groups, which C1 would read as every group being deleted.
+	if res == nil {
+		return nil, "", fmt.Errorf("baton-hashicorp-vault: empty response body from %s", GroupsEndpoint)
+	}
+
 	return res, "", nil
 }
 

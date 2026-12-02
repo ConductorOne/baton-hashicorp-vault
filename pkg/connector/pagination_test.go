@@ -60,7 +60,7 @@ func TestPageAfter(t *testing.T) {
 func TestListNullBody(t *testing.T) {
 	cli := newVaultTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/sys/policy", "/v1/identity/entity/id":
+		case "/v1/sys/policy", "/v1/identity/entity/id", "/v1/identity/group/id":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("null"))
 		default:
@@ -69,8 +69,8 @@ func TestListNullBody(t *testing.T) {
 	}))
 
 	// A null body must fail the sync, not report zero resources: C1 would
-	// read an empty list as every policy or entity being deleted.
-	for _, l := range []lister{newPolicyBuilder(cli), newEntityBuilder(cli)} {
+	// read an empty list as every policy, entity or group being deleted.
+	for _, l := range []lister{newPolicyBuilder(cli), newEntityBuilder(cli), newGroupBuilder(cli)} {
 		rv, _, err := l.List(context.Background(), nil, rsTypes.SyncOpAttrs{})
 		require.ErrorContains(t, err, "empty response body")
 		require.Empty(t, rv)
@@ -174,6 +174,30 @@ func TestEntityBuilderListPaginates(t *testing.T) {
 	}))
 
 	ids := listAll(t, newEntityBuilder(cli))
+	require.Len(t, ids, total)
+	for _, id := range ids {
+		require.Contains(t, keyInfo, id)
+	}
+}
+
+func TestGroupBuilderListPaginates(t *testing.T) {
+	const total = 11829
+	keyInfo := make(map[string]map[string]string, total)
+	for i := 0; i < total; i++ {
+		keyInfo[fmt.Sprintf("%08x-0000-0000-0000-000000000000", i)] = map[string]string{
+			"name": fmt.Sprintf("group_%d", i),
+		}
+	}
+
+	cli := newVaultTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/identity/group/id" {
+			writeJSON(t, w, map[string]any{"data": map[string]any{"key_info": keyInfo}})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+
+	ids := listAll(t, newGroupBuilder(cli))
 	require.Len(t, ids, total)
 	for _, id := range ids {
 		require.Contains(t, keyInfo, id)
