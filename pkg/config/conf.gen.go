@@ -8,6 +8,8 @@ type HashicorpVault struct {
 	VaultHost string `mapstructure:"vault-host"`
 	RoleId string `mapstructure:"role-id"`
 	SecretId string `mapstructure:"secret-id"`
+	Namespace string `mapstructure:"namespace"`
+	ApproleMountPath string `mapstructure:"approle-mount-path"`
 }
 
 func (c *HashicorpVault) findFieldByTag(tagValue string) (any, bool) {
