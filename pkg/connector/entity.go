@@ -23,25 +23,28 @@ func (e *entityBuilder) List(ctx context.Context, parentResourceID *v2.ResourceI
 		rv  []*v2.Resource
 	)
 
-	bag, _, err := getToken(&opts.PageToken, entityResourceType)
+	bag, cursor, err := getCursorToken(&opts.PageToken, entityResourceType)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	entities, nextPageToken, err := e.client.ListAllEntities(ctx)
+	// Vault's entity LIST endpoint does not paginate, so fetch the full list
+	// and return it one sorted page at a time.
+	entities, _, err := e.client.ListAllEntities(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	err = bag.Next(nextPageToken)
-	if err != nil {
-		return nil, nil, err
+	ids := make([]string, 0, len(entities.Data.KeyInfo))
+	for id := range entities.Data.KeyInfo {
+		ids = append(ids, id)
 	}
 
-	for entityId, entity := range entities.Data.KeyInfo {
+	page, nextCursor := pageAfter(sortedUnique(ids), cursor, pageSize(&opts.PageToken))
+	for _, entityId := range page {
 		ur, err := entityResource(ctx, &client.APIResource{
 			ID:   entityId,
-			Name: entity.Name,
+			Name: entities.Data.KeyInfo[entityId].Name,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -50,7 +53,11 @@ func (e *entityBuilder) List(ctx context.Context, parentResourceID *v2.ResourceI
 		rv = append(rv, ur)
 	}
 
-	nextPageToken, err = bag.Marshal()
+	if err = bag.Next(nextCursor); err != nil {
+		return nil, nil, err
+	}
+
+	nextPageToken, err := bag.Marshal()
 	if err != nil {
 		return nil, nil, err
 	}
