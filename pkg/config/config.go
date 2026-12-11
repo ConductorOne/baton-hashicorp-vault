@@ -28,6 +28,17 @@ var (
 		field.WithDescription("Vault address or Host. Ex. http://127.0.0.1:8200"),
 		field.WithRequired(true),
 	)
+	NamespaceField = field.StringField(
+		"namespace",
+		field.WithDisplayName("Namespace"),
+		field.WithDescription("Vault Enterprise or HCP Vault namespace to authenticate in and sync from, e.g. admin or admin/team1. Leave empty for the root namespace."),
+	)
+	AppRoleMountPathField = field.StringField(
+		"approle-mount-path",
+		field.WithDisplayName("AppRole mount path"),
+		field.WithDescription("Path where the AppRole auth method used to log in is mounted. Defaults to approle."),
+		field.WithDefaultValue("approle"),
+	)
 
 	FieldRelationships = []field.SchemaFieldRelationship{
 		// Must use either vault-token or role-id (not both, not neither)
@@ -43,6 +54,8 @@ var (
 		VaultHostField,
 		RoleIDField,
 		SecretIDField,
+		NamespaceField,
+		AppRoleMountPathField,
 	}
 )
 
