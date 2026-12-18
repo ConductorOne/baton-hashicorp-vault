@@ -15,23 +15,19 @@ import (
 )
 
 func userResource(_ context.Context, user *client.APIResource, parentResourceID *v2.ResourceId) (*v2.Resource, error) {
-	userStatus := v2.UserTrait_Status_STATUS_ENABLED
 	profile := map[string]interface{}{
 		"user_id":    user.ID,
 		"user_name":  user.Name,
 		"mount_type": user.MountType,
 	}
 
-	userTraits := []rs.UserTraitOption{
-		rs.WithUserProfile(profile),
-		rs.WithStatus(userStatus),
-	}
-
 	ret, err := rs.NewUserResource(
 		user.Name,
 		userResourceType,
 		user.ID,
-		userTraits,
+		nil,
+		rs.WithResourceProfile(profile),
+		rs.WithResourceStatus(v2.Status_RESOURCE_STATUS_ENABLED, ""),
 		rs.WithParentResourceID(parentResourceID))
 	if err != nil {
 		return nil, err
@@ -47,11 +43,7 @@ func roleResource(_ context.Context, role *client.APIResource) (*v2.Resource, er
 		"mount_type": role.MountType,
 	}
 
-	roleTraitOptions := []rs.RoleTraitOption{
-		rs.WithRoleProfile(profile),
-	}
-
-	resource, err := rs.NewRoleResource(role.Name, roleResourceType, role.ID, roleTraitOptions)
+	resource, err := rs.NewRoleResource(role.Name, roleResourceType, role.ID, nil, rs.WithResourceProfile(profile))
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +59,7 @@ func policyResource(_ context.Context, policy *client.APIResource) (*v2.Resource
 		"mount_type": policy.MountType,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		policy.Name,
 		policyResourceType,
@@ -92,10 +81,7 @@ func secretResource(_ context.Context, secret *client.APIResource) (*v2.Resource
 		"mount_type": secret.MountType,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		secret.Name,
 		secretResourceType,
@@ -115,15 +101,12 @@ func groupResource(_ context.Context, group *client.APIResource) (*v2.Resource, 
 		"group_id":   group.ID,
 	}
 
-	groupTraitOptions := []rs.GroupTraitOption{
-		rs.WithGroupProfile(profile),
-	}
-
 	resource, err := rs.NewGroupResource(
 		group.Name,
 		groupResourceType,
 		group.ID,
-		groupTraitOptions,
+		nil,
+		rs.WithResourceProfile(profile),
 	)
 
 	if err != nil {
@@ -185,10 +168,7 @@ func authMethodResource(_ context.Context, secret *client.APIResource) (*v2.Reso
 		"name": secret.Name,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		secret.Name,
 		authMethodResourceType,
@@ -209,10 +189,7 @@ func entityResource(_ context.Context, entity *client.APIResource) (*v2.Resource
 		"name": entity.Name,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		entity.Name,
 		entityResourceType,
