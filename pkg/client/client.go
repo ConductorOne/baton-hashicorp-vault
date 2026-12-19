@@ -24,25 +24,26 @@ import (
 var ErrNotFound = errors.New("baton-hashicorp-vault: resource not found")
 
 const (
-	AuthHeaderName       = "X-Vault-Token"
-	DefaultAddress       = "http://127.0.0.1:8200"
-	UsersEndpoint        = "v1/auth/userpass/users"
-	RolesEndpoint        = "v1/auth/approle/role"
-	KvEndpoint           = "v1/kv"
-	SecEndpoint          = "v1/secret/metadata"
-	AuthMethodsEndpoint  = "v1/sys/auth"
-	GroupsEndpoint       = "v1/identity/group/id"
-	EntityEndpoint       = "v1/identity/entity/id"
-	policiesEndpoint     = "v1/sys/policy"
-	ApproleAuthEndpoint  = "v1/sys/auth/approle"
-	UserAuthEndpoint     = "v1/sys/auth/userpass"
-	KvAuthEndpoint       = "v1/sys/mounts/kv"
-	AppRoleLoginEndpoint = "v1/auth/approle/login"
-	MethodList           = "LIST"
-	approleType          = "approle"
-	userpassType         = "userpass"
-	kvType               = "kv"
-	StatusBadRequest     = "400 Bad Request"
+	AuthHeaderName      = "X-Vault-Token"
+	NamespaceHeaderName = "X-Vault-Namespace"
+	DefaultAppRoleMount = "approle"
+	DefaultAddress      = "http://127.0.0.1:8200"
+	UsersEndpoint       = "v1/auth/userpass/users"
+	RolesEndpoint       = "v1/auth/approle/role"
+	KvEndpoint          = "v1/kv"
+	SecEndpoint         = "v1/secret/metadata"
+	AuthMethodsEndpoint = "v1/sys/auth"
+	GroupsEndpoint      = "v1/identity/group/id"
+	EntityEndpoint      = "v1/identity/entity/id"
+	policiesEndpoint    = "v1/sys/policy"
+	ApproleAuthEndpoint = "v1/sys/auth/approle"
+	UserAuthEndpoint    = "v1/sys/auth/userpass"
+	KvAuthEndpoint      = "v1/sys/mounts/kv"
+	MethodList          = "LIST"
+	approleType         = "approle"
+	userpassType        = "userpass"
+	kvType              = "kv"
+	StatusBadRequest    = "400 Bad Request"
 )
 
 var listEndpoints = []string{KvEndpoint, SecEndpoint}
@@ -51,7 +52,12 @@ type HCPClient struct {
 	httpClient *uhttp.BaseHttpClient
 	auth       *auth
 	baseUrl    string
-	mu         sync.Mutex
+	// namespace is sent as X-Vault-Namespace on every request, including the
+	// AppRole login, because Vault Enterprise resolves auth mounts, tokens,
+	// identity and policies relative to it. Empty means the root namespace.
+	namespace        string
+	appRoleMountPath string
+	mu               sync.Mutex
 }
 
 type CustomErr struct {
@@ -77,12 +83,48 @@ func (h *HCPClient) WithAppRole(roleID, secretID string) {
 	h.auth.secretID = secretID
 }
 
+// WithNamespace sets the Vault namespace. Leading and trailing slashes are ignored.
+func (h *HCPClient) WithNamespace(namespace string) {
+	h.namespace = strings.Trim(strings.TrimSpace(namespace), "/")
+}
+
+// WithAppRoleMountPath sets where the AppRole auth method is mounted, relative
+// to the namespace. Empty means the default "approle" mount. ".." segments are
+// rejected because url.JoinPath resolves them, which would send the login
+// credentials to a path outside v1/auth/.
+func (h *HCPClient) WithAppRoleMountPath(mountPath string) error {
+	mountPath = strings.Trim(strings.TrimSpace(mountPath), "/")
+	for _, seg := range strings.Split(mountPath, "/") {
+		if seg == ".." {
+			return fmt.Errorf("baton-hashicorp-vault: approle mount path %q must not contain \"..\" segments", mountPath)
+		}
+	}
+	h.appRoleMountPath = mountPath
+	return nil
+}
+
+func (h *HCPClient) usesDefaultAppRoleMount() bool {
+	return h.appRoleMountPath == "" || h.appRoleMountPath == DefaultAppRoleMount
+}
+
+// namespaceOpts returns the request options that select h.namespace.
+func (h *HCPClient) namespaceOpts() []uhttp.RequestOption {
+	if h.namespace == "" {
+		return nil
+	}
+	return []uhttp.RequestOption{uhttp.WithHeader(NamespaceHeaderName, h.namespace)}
+}
+
 func (h *HCPClient) IsConfigured() bool {
 	return h.auth.bearerToken != "" || (h.auth.roleID != "" && h.auth.secretID != "")
 }
 
 func (h *HCPClient) appRoleLogin(ctx context.Context) error {
-	loginURL, err := url.JoinPath(h.baseUrl, AppRoleLoginEndpoint)
+	mountPath := h.appRoleMountPath
+	if mountPath == "" {
+		mountPath = DefaultAppRoleMount
+	}
+	loginURL, err := url.JoinPath(h.baseUrl, "v1/auth", mountPath, "login")
 	if err != nil {
 		return fmt.Errorf("baton-hashicorp-vault: failed to build approle login URL: %w", err)
 	}
@@ -95,10 +137,12 @@ func (h *HCPClient) appRoleLogin(ctx context.Context) error {
 	req, err := h.httpClient.NewRequest(ctx,
 		http.MethodPost,
 		uri,
-		uhttp.WithJSONBody(appRoleLoginRequest{
-			RoleID:   h.auth.roleID,
-			SecretID: h.auth.secretID,
-		}),
+		append([]uhttp.RequestOption{
+			uhttp.WithJSONBody(appRoleLoginRequest{
+				RoleID:   h.auth.roleID,
+				SecretID: h.auth.secretID,
+			}),
+		}, h.namespaceOpts()...)...,
 	)
 	if err != nil {
 		return fmt.Errorf("baton-hashicorp-vault: failed to create approle login request: %w", err)
@@ -110,7 +154,7 @@ func (h *HCPClient) appRoleLogin(ctx context.Context) error {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return fmt.Errorf("baton-hashicorp-vault: approle login failed: %w", err)
+		return fmt.Errorf("baton-hashicorp-vault: approle login at auth/%s (namespace %q) failed: %w", mountPath, h.namespace, err)
 	}
 
 	if res.Auth.ClientToken == "" {
@@ -189,8 +233,10 @@ func New(ctx context.Context, hcpClient *HCPClient) (*HCPClient, error) {
 	}
 
 	hcp := HCPClient{
-		httpClient: cli,
-		baseUrl:    baseUrl,
+		httpClient:       cli,
+		baseUrl:          baseUrl,
+		namespace:        hcpClient.namespace,
+		appRoleMountPath: hcpClient.appRoleMountPath,
 		auth: &auth{
 			bearerToken: clientToken,
 			roleID:      hcpClient.auth.roleID,
@@ -213,23 +259,27 @@ func New(ctx context.Context, hcpClient *HCPClient) (*HCPClient, error) {
 }
 
 func enableStores(ctx context.Context, hcpClient *HCPClient) error {
-	isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, ApproleAuthEndpoint)
-	if err != nil {
-		if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
-			err = hcpClient.EnableAuthMethod(ctx, ApproleAuthEndpoint, BodyEnableAuth{
-				Type: approleType,
-			})
-			if err != nil {
+	// A custom AppRole mount means AppRole already exists elsewhere; enabling
+	// the default "approle" mount would add an empty, unused one.
+	if hcpClient.usesDefaultAppRoleMount() {
+		isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, ApproleAuthEndpoint)
+		if err != nil {
+			if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
+				err = hcpClient.EnableAuthMethod(ctx, ApproleAuthEndpoint, BodyEnableAuth{
+					Type: approleType,
+				})
+				if err != nil {
+					return err
+				}
+			}
+
+			if !isAuthError {
 				return err
 			}
 		}
-
-		if !isAuthError {
-			return err
-		}
 	}
 
-	isAuthError, err = hcpClient.CheckAuthenticationMethod(ctx, UserAuthEndpoint)
+	isAuthError, err := hcpClient.CheckAuthenticationMethod(ctx, UserAuthEndpoint)
 	if err != nil {
 		if isAuthError && strings.Contains(err.Error(), StatusBadRequest) {
 			err = hcpClient.EnableAuthMethod(ctx, UserAuthEndpoint, BodyEnableAuth{
@@ -499,8 +549,10 @@ func (h *HCPClient) doRequest(ctx context.Context, method, endpointUrl string, r
 	req, err := h.httpClient.NewRequest(ctx,
 		method,
 		urlAddress,
-		uhttp.WithHeader(AuthHeaderName, h.getToken()),
-		uhttp.WithJSONBody(body),
+		append([]uhttp.RequestOption{
+			uhttp.WithHeader(AuthHeaderName, h.getToken()),
+			uhttp.WithJSONBody(body),
+		}, h.namespaceOpts()...)...,
 	)
 	if err != nil {
 		return fmt.Errorf("baton-hashicorp-vault: failed to create %s request for %s: %w", method, endpointUrl, err)

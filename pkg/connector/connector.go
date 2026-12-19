@@ -58,6 +58,11 @@ func New(ctx context.Context, config *cfg.HashicorpVault, _ *cli.ConnectorOpts) 
 		return nil, nil, err
 	}
 
+	hcpClient.WithNamespace(config.Namespace)
+	if err := hcpClient.WithAppRoleMountPath(config.ApproleMountPath); err != nil {
+		return nil, nil, err
+	}
+
 	if config.VaultToken != "" {
 		hcpClient.WithBearerToken(config.VaultToken)
 	} else {

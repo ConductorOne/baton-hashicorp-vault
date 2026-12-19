@@ -27,6 +27,10 @@ The connector supports two authentication methods. Choose one:
 - **Vault Token** — authenticate directly with a Vault token.
 - **AppRole** — authenticate using a Role ID and Secret ID via the [AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle). This is recommended for automated, machine-to-machine access.
 
+<Note>
+**Using Vault Enterprise or HCP Vault namespaces?** Note the namespace that holds your AppRole auth mount or token and the data you want to sync (for example `admin` on HCP Vault Dedicated, or `admin/team1`). You'll enter it as the connector's **Namespace** setting. If you enabled AppRole at a path other than `approle` (for example with `vault auth enable -path=c1-approle approle`), also note that path for the **AppRole mount path** setting, and replace `approle` with it in the `auth/approle/...` commands below (for example `auth/c1-approle/role/baton-connector`). This setting only changes where the connector logs in: AppRole roles are still synced from the default `approle` mount. Run the commands below with `VAULT_NAMESPACE` set to that namespace. Each connector instance syncs one namespace.
+</Note>
+
 ### Option 1: Look up your Vault token
 
 <Steps>
@@ -177,6 +181,11 @@ stringData:
   # Option 2: AppRole (remove Option 1 if using this)
   # BATON_ROLE_ID: <AppRole role ID>
   # BATON_SECRET_ID: <AppRole secret ID>
+  # Optional: only if AppRole is mounted somewhere other than "approle"
+  # BATON_APPROLE_MOUNT_PATH: <AppRole mount path>
+
+  # Optional: Vault Enterprise or HCP Vault namespace to log in and sync from
+  # BATON_NAMESPACE: <namespace, such as admin or admin/team1>
 
   # Optional: Include if you want C1 to provision access using this connector
   BATON_PROVISIONING: true
