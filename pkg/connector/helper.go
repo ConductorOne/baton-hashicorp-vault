@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/conductorone/baton-hashicorp-vault/pkg/client"
@@ -13,23 +15,19 @@ import (
 )
 
 func userResource(_ context.Context, user *client.APIResource, parentResourceID *v2.ResourceId) (*v2.Resource, error) {
-	userStatus := v2.UserTrait_Status_STATUS_ENABLED
 	profile := map[string]interface{}{
 		"user_id":    user.ID,
 		"user_name":  user.Name,
 		"mount_type": user.MountType,
 	}
 
-	userTraits := []rs.UserTraitOption{
-		rs.WithUserProfile(profile),
-		rs.WithStatus(userStatus),
-	}
-
 	ret, err := rs.NewUserResource(
 		user.Name,
 		userResourceType,
 		user.ID,
-		userTraits,
+		nil,
+		rs.WithResourceProfile(profile),
+		rs.WithResourceStatus(v2.Status_RESOURCE_STATUS_ENABLED, ""),
 		rs.WithParentResourceID(parentResourceID))
 	if err != nil {
 		return nil, err
@@ -45,11 +43,7 @@ func roleResource(_ context.Context, role *client.APIResource) (*v2.Resource, er
 		"mount_type": role.MountType,
 	}
 
-	roleTraitOptions := []rs.RoleTraitOption{
-		rs.WithRoleProfile(profile),
-	}
-
-	resource, err := rs.NewRoleResource(role.Name, roleResourceType, role.ID, roleTraitOptions)
+	resource, err := rs.NewRoleResource(role.Name, roleResourceType, role.ID, nil, rs.WithResourceProfile(profile))
 	if err != nil {
 		return nil, err
 	}
@@ -65,10 +59,7 @@ func policyResource(_ context.Context, policy *client.APIResource) (*v2.Resource
 		"mount_type": policy.MountType,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		policy.Name,
 		policyResourceType,
@@ -90,10 +81,7 @@ func secretResource(_ context.Context, secret *client.APIResource) (*v2.Resource
 		"mount_type": secret.MountType,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		secret.Name,
 		secretResourceType,
@@ -113,15 +101,12 @@ func groupResource(_ context.Context, group *client.APIResource) (*v2.Resource, 
 		"group_id":   group.ID,
 	}
 
-	groupTraitOptions := []rs.GroupTraitOption{
-		rs.WithGroupProfile(profile),
-	}
-
 	resource, err := rs.NewGroupResource(
 		group.Name,
 		groupResourceType,
 		group.ID,
-		groupTraitOptions,
+		nil,
+		rs.WithResourceProfile(profile),
 	)
 
 	if err != nil {
@@ -183,10 +168,7 @@ func authMethodResource(_ context.Context, secret *client.APIResource) (*v2.Reso
 		"name": secret.Name,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		secret.Name,
 		authMethodResourceType,
@@ -207,10 +189,7 @@ func entityResource(_ context.Context, entity *client.APIResource) (*v2.Resource
 		"name": entity.Name,
 	}
 
-	policyTraitOptions := []rs.AppTraitOption{
-		rs.WithAppProfile(profile),
-	}
-	opts = append(opts, rs.WithAppTrait(policyTraitOptions...))
+	opts = append(opts, rs.WithAppTrait(), rs.WithResourceProfile(profile))
 	resource, err := rs.NewResource(
 		entity.Name,
 		entityResourceType,
@@ -227,4 +206,64 @@ func entityResource(_ context.Context, entity *client.APIResource) (*v2.Resource
 func removeTrailingSlash(strPath string) string {
 	regex := regexp.MustCompile(`/`)
 	return regex.ReplaceAllString(strPath, "")
+}
+
+// listPageSize caps how many resources a single List call returns for
+// resource types whose Vault LIST endpoint has no server-side pagination.
+// Returning everything in one page can exceed the 4 MB gRPC message limit
+// between the sync runner and the connector on large Vault instances.
+const listPageSize = 1000
+
+// getCursorToken returns the pagination bag for resourceType and the opaque
+// cursor stored in its current page state ("" on the first page).
+func getCursorToken(pToken *pagination.Token, resourceType *v2.ResourceType) (*pagination.Bag, string, error) {
+	bag := &pagination.Bag{}
+	if err := bag.Unmarshal(pToken.Token); err != nil {
+		return nil, "", fmt.Errorf("baton-hashicorp-vault: failed to unmarshal pagination token: %w", err)
+	}
+
+	if bag.Current() == nil {
+		bag.Push(pagination.PageState{
+			ResourceTypeID: resourceType.Id,
+		})
+	}
+
+	return bag, bag.Current().Token, nil
+}
+
+// pageSize returns the requested page size, bounded by listPageSize.
+func pageSize(pToken *pagination.Token) int {
+	if pToken != nil && pToken.Size > 0 && pToken.Size < listPageSize {
+		return pToken.Size
+	}
+	return listPageSize
+}
+
+// pageAfter returns up to size keys that sort strictly after the cursor,
+// and the cursor for the next page ("" when this is the last page).
+// keys must be sorted and free of duplicates. Keying the cursor on the last
+// returned value, rather than a numeric offset, keeps a key from being
+// skipped or returned twice when items are added or removed between pages.
+func pageAfter(keys []string, after string, size int) ([]string, string) {
+	start := 0
+	if after != "" {
+		start = sort.Search(len(keys), func(i int) bool { return keys[i] > after })
+	}
+
+	end := min(start+size, len(keys))
+	page := keys[start:end]
+	if end >= len(keys) || len(page) == 0 {
+		return page, ""
+	}
+
+	return page, page[len(page)-1]
+}
+
+// sortedUnique returns a sorted copy of keys with duplicates and empty keys
+// removed. An empty key would collide with pageAfter's "" cursor, which means
+// both "first page" and "no more pages".
+func sortedUnique(keys []string) []string {
+	out := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == "" })
+	slices.Sort(out)
+	return slices.Compact(out)
 }

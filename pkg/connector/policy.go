@@ -8,7 +8,6 @@ import (
 	"github.com/conductorone/baton-hashicorp-vault/pkg/client"
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
-	"github.com/conductorone/baton-sdk/pkg/pagination"
 	ent "github.com/conductorone/baton-sdk/pkg/types/entitlement"
 	"github.com/conductorone/baton-sdk/pkg/types/grant"
 	rsTypes "github.com/conductorone/baton-sdk/pkg/types/resource"
@@ -30,28 +29,20 @@ func (p *policyBuilder) List(ctx context.Context, parentResourceID *v2.ResourceI
 		err error
 		rv  []*v2.Resource
 	)
-	_, bag, err := unmarshalSkipToken(&opts.PageToken)
+	bag, cursor, err := getCursorToken(&opts.PageToken, policyResourceType)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if bag.Current() == nil {
-		bag.Push(pagination.PageState{
-			ResourceTypeID: policyResourceType.Id,
-		})
-	}
-
-	policies, nextPageToken, err := p.client.ListAllPolicies(ctx)
+	// Vault's policy LIST endpoint does not paginate, so fetch the full list
+	// and return it one sorted page at a time.
+	policies, _, err := p.client.ListAllPolicies(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	err = bag.Next(nextPageToken)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	for _, policy := range policies.Data.Policies {
+	page, nextCursor := pageAfter(sortedUnique(policies.Data.Policies), cursor, pageSize(&opts.PageToken))
+	for _, policy := range page {
 		ur, err := policyResource(ctx, &client.APIResource{
 			ID:        policy,
 			Name:      policy,
@@ -63,7 +54,11 @@ func (p *policyBuilder) List(ctx context.Context, parentResourceID *v2.ResourceI
 		rv = append(rv, ur)
 	}
 
-	nextPageToken, err = bag.Marshal()
+	if err = bag.Next(nextCursor); err != nil {
+		return nil, nil, err
+	}
+
+	nextPageToken, err := bag.Marshal()
 	if err != nil {
 		return nil, nil, err
 	}

@@ -23,25 +23,28 @@ func (g *groupBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId
 		rv  []*v2.Resource
 	)
 
-	bag, _, err := getToken(&opts.PageToken, groupResourceType)
+	bag, cursor, err := getCursorToken(&opts.PageToken, groupResourceType)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	groups, nextPageToken, err := g.client.ListAllGroups(ctx)
+	// Vault's group LIST endpoint does not paginate, so fetch the full list
+	// and return it one sorted page at a time.
+	groups, _, err := g.client.ListAllGroups(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	err = bag.Next(nextPageToken)
-	if err != nil {
-		return nil, nil, err
+	ids := make([]string, 0, len(groups.Data.KeyInfo))
+	for id := range groups.Data.KeyInfo {
+		ids = append(ids, id)
 	}
 
-	for groupId, group := range groups.Data.KeyInfo {
+	page, nextCursor := pageAfter(sortedUnique(ids), cursor, pageSize(&opts.PageToken))
+	for _, groupId := range page {
 		ur, err := groupResource(ctx, &client.APIResource{
 			ID:   groupId,
-			Name: group.Name,
+			Name: groups.Data.KeyInfo[groupId].Name,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -49,7 +52,11 @@ func (g *groupBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId
 		rv = append(rv, ur)
 	}
 
-	nextPageToken, err = bag.Marshal()
+	if err = bag.Next(nextCursor); err != nil {
+		return nil, nil, err
+	}
+
+	nextPageToken, err := bag.Marshal()
 	if err != nil {
 		return nil, nil, err
 	}
